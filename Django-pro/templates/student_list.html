@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Student Management System</title>
+
+    <style>
+        body { font-family: Arial; background: #f2f2f2; padding: 30px; }
+        h1 { text-align: center; }
+
+        table { width: 100%; border-collapse: collapse; background: white; }
+        th, td { padding: 12px; border: 1px solid #ddd; text-align: center; }
+        th { background: #333; color: white; }
+
+        .btn {
+            padding: 8px 12px; color: white; border: none;
+            border-radius: 4px; cursor: pointer; font-size: 14px;
+        }
+        .add { background: green; margin-bottom: 15px; }
+        .edit { background: orange; }
+        .delete { background: red; }
+        .cancel { background: #777; }
+        .save { background: green; }
+
+        .overlay {
+            display: none; position: fixed; inset: 0;
+            background: rgba(0, 0, 0, 0.55);
+            justify-content: center; align-items: center; z-index: 100;
+        }
+        .overlay.open { display: flex; }
+
+        .modal {
+            background: white; padding: 25px 30px; border-radius: 8px;
+            width: 380px; max-width: 92%;
+        }
+        .modal h2 { margin-top: 0; }
+        .modal label { display: block; margin-top: 12px; font-weight: bold; }
+        .modal input {
+            width: 100%; padding: 8px; margin-top: 4px; box-sizing: border-box;
+        }
+        .modal .actions { margin-top: 20px; text-align: right; }
+        .error { color: red; font-size: 13px; margin-top: 3px; }
+    </style>
+</head>
+
+<body>
+
+<h1>Student Management System</h1>
+
+<button type="button" class="btn add" id="addBtn">Add New Student</button>
+
+<table>
+    <thead>
+        <tr>
+            <th>ID</th><th>Name</th><th>Email</th>
+            <th>Course</th><th>Age</th><th>Actions</th>
+        </tr>
+    </thead>
+    <tbody id="studentRows">
+        {% include 'student_rows.html' %}
+    </tbody>
+</table>
+
+<!-- Add / Edit popup -->
+<div class="overlay" id="formOverlay">
+    <div class="modal">
+        <h2 id="formTitle">Add Student</h2>
+
+        <form id="studentForm" novalidate>
+            {% csrf_token %}
+            <label>Name
+                <input type="text" name="name" required>
+            </label>
+            <div class="error" data-error="name"></div>
+
+            <label>Email
+                <input type="email" name="email" required>
+            </label>
+            <div class="error" data-error="email"></div>
+
+            <label>Course
+                <input type="text" name="course" required>
+            </label>
+            <div class="error" data-error="course"></div>
+
+            <label>Age
+                <input type="number" name="age" min="1" required>
+            </label>
+            <div class="error" data-error="age"></div>
+
+            <div class="actions">
+                <button type="button" class="btn cancel" data-close>Cancel</button>
+                <button type="submit" class="btn save">Save Student</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Delete popup -->
+<div class="overlay" id="deleteOverlay">
+    <div class="modal">
+        <h2>Delete Student</h2>
+        <p>Are you sure you want to delete <b id="deleteName"></b>?</p>
+        <div class="actions">
+            <button type="button" class="btn cancel" data-close>Cancel</button>
+            <button type="button" class="btn delete" id="confirmDelete">Yes, Delete</button>
+        </div>
+    </div>
+</div>
+
+<script>
+    const formOverlay   = document.getElementById('formOverlay');
+    const deleteOverlay = document.getElementById('deleteOverlay');
+    const form          = document.getElementById('studentForm');
+    const rows          = document.getElementById('studentRows');
+    const csrf          = form.querySelector('[name=csrfmiddlewaretoken]').value;
+
+    let currentUrl = '';
+    let deleteId   = null;
+
+    const URLS = {
+        create: "{% url 'student_create' %}",
+        update: id => "{% url 'student_update' 0 %}".replace('/0/', '/' + id + '/'),
+        remove: id => "{% url 'student_delete' 0 %}".replace('/0/', '/' + id + '/'),
+    };
+
+    function clearErrors() {
+        form.querySelectorAll('.error').forEach(e => e.textContent = '');
+    }
+    function openOverlay(el) { el.classList.add('open'); }
+    function closeAll() {
+        formOverlay.classList.remove('open');
+        deleteOverlay.classList.remove('open');
+    }
+
+    // Add
+    document.getElementById('addBtn').addEventListener('click', () => {
+        form.reset();
+        clearErrors();
+        document.getElementById('formTitle').textContent = 'Add Student';
+        currentUrl = URLS.create;
+        openOverlay(formOverlay);
+    });
+
+    // Edit / Delete buttons
+    rows.addEventListener('click', async (e) => {
+        const btn = e.target.closest('button');
+        if (!btn) return;
+
+        if (btn.classList.contains('edit')) {
+            const res  = await fetch(URLS.update(btn.dataset.id));
+            const data = await res.json();
+            form.reset();
+            clearErrors();
+            ['name', 'email', 'course', 'age'].forEach(f => {
+                form.elements[f].value = data[f];
+            });
+            document.getElementById('formTitle').textContent = 'Edit Student';
+            currentUrl = URLS.update(btn.dataset.id);
+            openOverlay(formOverlay);
+        }
+
+        if (btn.classList.contains('delete')) {
+            deleteId = btn.dataset.id;
+            document.getElementById('deleteName').textContent = btn.dataset.name;
+            openOverlay(deleteOverlay);
+        }
+    });
+
+    // Save (add + edit)
+    form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        clearErrors();
+
+        const res  = await fetch(currentUrl, {
+            method: 'POST',
+            headers: { 'X-CSRFToken': csrf },
+            body: new FormData(form),
+        });
+        const data = await res.json();
+
+        if (data.ok) {
+            rows.innerHTML = data.html;
+            closeAll();
+        } else {
+            for (const [field, msgs] of Object.entries(data.errors)) {
+                const box = form.querySelector(`[data-error="${field}"]`);
+                if (box) box.textContent = msgs.join(' ');
+            }
+        }
+    });
+
+    // Confirm delete
+    document.getElementById('confirmDelete').addEventListener('click', async () => {
+        const res  = await fetch(URLS.remove(deleteId), {
+            method: 'POST',
+            headers: { 'X-CSRFToken': csrf },
+        });
+        const data = await res.json();
+        if (data.ok) {
+            rows.innerHTML = data.html;
+            closeAll();
+        }
+    });
+
+    // Close: cancel button, bahar click, Esc
+    document.querySelectorAll('[data-close]').forEach(b =>
+        b.addEventListener('click', closeAll));
+    [formOverlay, deleteOverlay].forEach(o =>
+        o.addEventListener('click', e => { if (e.target === o) closeAll(); }));
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') closeAll(); });
+</script>
+
+</body>
+</html>
